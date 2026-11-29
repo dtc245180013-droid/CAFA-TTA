@@ -11,6 +11,7 @@ import json
 import random
 import time
 import tkinter as tk
+import sys
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
@@ -21,6 +22,9 @@ from torchvision import models, transforms
 from torchvision.transforms import functional as TF
 
 ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
 DATA = ROOT / "data/raw/medmnist/pathmnist.npz"
 CHECKPOINT = ROOT / "checkpoints/cafa_unified_balanced_best.pt"
 PROTOTYPES = ROOT / "checkpoints/unified_17_prototypes_balanced.pt"

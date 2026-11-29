@@ -3,6 +3,8 @@ setlocal
 cd /d "%~dp0"
 title CAFA-TTA GUI
 
+set "PYTHONPATH=%~dp0;%PYTHONPATH%"
+
 if exist ".venv\Scripts\python.exe" (
     ".venv\Scripts\python.exe" -u "gui\app.py"
 ) else (
