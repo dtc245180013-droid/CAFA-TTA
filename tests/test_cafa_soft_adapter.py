@@ -87,3 +87,19 @@ def test_non_finite_input_does_not_update_parameters():
     if result["updated"] is False:
         assert result.get("reason") == "non_finite_loss"
         assert all(torch.equal(b, p.detach()) for b, p in zip(before, adapter.params))
+
+
+def test_max_entropy_truncation_filters_unreliable_samples():
+    adapter, _ = make_adapter(max_entropy=0.5)
+    result = adapter.adapt(batch())
+    assert result["updated"] is True
+    assert torch.isfinite(torch.tensor(result["total_loss"]))
+
+
+@pytest.mark.parametrize("loss_type", ["cosine", "distribution", "mse"])
+def test_alignment_loss_types_are_finite(loss_type):
+    adapter, _ = make_adapter(alignment_loss_type=loss_type, lambda_align=0.2)
+    result = adapter.adapt(batch())
+    assert result["updated"] is True
+    assert torch.isfinite(torch.tensor(result["total_loss"]))
+

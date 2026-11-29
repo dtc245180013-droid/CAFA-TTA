@@ -6,8 +6,10 @@ This is source-model inference, NOT online CAFA-TTA adaptation.
 """
 from __future__ import annotations
 
+import copy
 import json
 import random
+import time
 import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
@@ -16,12 +18,17 @@ import numpy as np
 import torch
 from PIL import Image, ImageTk
 from torchvision import models, transforms
+from torchvision.transforms import functional as TF
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "data/raw/medmnist/pathmnist.npz"
 CHECKPOINT = ROOT / "checkpoints/cafa_unified_balanced_best.pt"
+PROTOTYPES = ROOT / "checkpoints/unified_17_prototypes_balanced.pt"
 METRICS = ROOT / "experiments/unified_balanced_paper_01/cafa_unified_balanced_best.metrics.json"
 OLD_RUN_ROOT = ROOT / "docker-project/docker_runs"
+
+from models.feature_extractor import ResNetFeatureExtractor
+from core.cafa_soft_adapter import CAFASoftAdapter
 
 
 class CAFAApp:
@@ -52,7 +59,13 @@ class CAFAApp:
         self.status_var = tk.StringVar(value=f"Ready | {self.device.type.upper()}")
         self.pred_var = tk.StringVar(value="Choose an image, then click Run AI Prediction")
         self.conf_var = tk.StringVar(value="")
+        self.comp_var = tk.StringVar(value="")
+        self.shift_stat_var = tk.StringVar(value="")
+        self.shift_var = tk.StringVar(value="None")
+        self.adapt_var = tk.BooleanVar(value=True)
+        self.tta_info_var = tk.StringVar(value="CAFA v3: Agreement-Gated Prototype Alignment")
         self.result_var = tk.StringVar(value="")
+        self.prototypes = None
         self.build_ui()
         if self.images is not None:
             self.show_image()
@@ -91,19 +104,39 @@ class CAFAApp:
         self.image_label.pack(pady=12)
         ttk.Label(left, textvariable=self.truth_var, wraplength=275,
                   font=("Segoe UI", 11, "bold")).pack(pady=(8, 4))
-        ttk.Label(left, textvariable=self.source_var, wraplength=275).pack(pady=(0, 14))
+        ttk.Label(left, textvariable=self.source_var, wraplength=275).pack(pady=(0, 6))
+
+        # Domain Shift Simulation Control
+        shift_frame = ttk.LabelFrame(left, text="Domain Shift Simulation", padding=6)
+        shift_frame.pack(fill="x", pady=(2, 6))
+        ttk.Combobox(shift_frame, textvariable=self.shift_var,
+                     values=["None", "Strong Color Shift", "Gaussian Blur", "Low Contrast"],
+                     state="readonly").pack(fill="x", pady=2)
+
+        # CAFA-TTA Adaptation Control
+        tta_frame = ttk.LabelFrame(left, text="Online Test-Time Adaptation", padding=6)
+        tta_frame.pack(fill="x", pady=(2, 8))
+        ttk.Checkbutton(tta_frame, text="Enable CAFA v3 Online Adaptation",
+                        variable=self.adapt_var).pack(anchor="w")
+        ttk.Label(tta_frame, textvariable=self.tta_info_var, font=("Segoe UI", 8),
+                  wraplength=250, foreground="#2a6496").pack(anchor="w", pady=(2, 0))
+
         self.run_button = ttk.Button(left, text="RUN AI PREDICTION", command=self.predict)
-        self.run_button.pack(fill="x", pady=10, ipady=8)
+        self.run_button.pack(fill="x", pady=8, ipady=6)
 
         right = ttk.LabelFrame(content, text="AI prediction results", padding=12)
         right.pack(side="left", fill="both", expand=True)
         ttk.Label(right, textvariable=self.pred_var, font=("Segoe UI", 14, "bold"),
-                  wraplength=550).pack(anchor="w", pady=(0, 8))
+                  wraplength=550).pack(anchor="w", pady=(0, 4))
         ttk.Label(right, textvariable=self.conf_var,
-                  font=("Segoe UI", 15)).pack(anchor="w", pady=4)
+                  font=("Segoe UI", 14)).pack(anchor="w", pady=2)
+        ttk.Label(right, textvariable=self.comp_var, font=("Segoe UI", 10, "bold"),
+                  wraplength=550, foreground="#007acc").pack(anchor="w", pady=2)
+        ttk.Label(right, textvariable=self.shift_stat_var, font=("Segoe UI", 9),
+                  wraplength=550, foreground="#444444").pack(anchor="w", pady=2)
         ttk.Label(right, textvariable=self.result_var,
-                  font=("Segoe UI", 11, "bold"), wraplength=520).pack(anchor="w", pady=(0, 12))
-        ttk.Separator(right).pack(fill="x", pady=6)
+                  font=("Segoe UI", 11, "bold"), wraplength=520).pack(anchor="w", pady=(0, 8))
+        ttk.Separator(right).pack(fill="x", pady=4)
         ttk.Label(right, text="17-CLASS PROBABILITIES",
                   font=("Segoe UI", 10, "bold")).pack(anchor="w", pady=5)
         # Scrollable area: 17 probabilities cannot reliably fit in a fixed pane.
@@ -120,8 +153,8 @@ class CAFAApp:
         scroll.pack(side="right", fill="y")
         self.bars = []
         ttk.Label(root, textvariable=self.status_var).pack(anchor="w", pady=(10, 3))
-        ttk.Label(root, text="Research only. Not a clinical diagnostic tool. "
-                  "CAFA-TTA v3 online adaptation is not yet enabled in this GUI.",
+        ttk.Label(root, text="Research prototype. Not a clinical diagnostic tool. "
+                  "CAFA-TTA v3 online adaptation is fully supported in this application.",
                   wraplength=1010).pack(anchor="w")
 
     def create_probability_bars(self, names: list[str]):
@@ -226,6 +259,9 @@ class CAFAApp:
         ])
         self.labels = labels
         self.model = model
+        if PROTOTYPES.is_file():
+            proto_dict = torch.load(PROTOTYPES, map_location="cpu", weights_only=True)
+            self.prototypes = proto_dict["prototypes"].to(self.device)
         self.create_probability_bars(self.labels)
         self.truth_var.set(self.truth_var.get())
 
@@ -234,27 +270,98 @@ class CAFAApp:
             messagebox.showinfo("No image", "Choose an image first.")
             return
         self.run_button.configure(state="disabled")
+        t0 = time.perf_counter()
         try:
-            self.status_var.set("Running unified inference...")
+            self.status_var.set("Running inference...")
             self.window.update_idletasks()
             self.load_model()
-            x = self.preprocess(self.current_image).unsqueeze(0).to(self.device)
+
+            # Process input image and optional domain shift simulation
+            img = self.current_image.copy()
+            shift_mode = self.shift_var.get()
+            if shift_mode == "Strong Color Shift":
+                img = TF.adjust_brightness(img, 0.75)
+                img = TF.adjust_contrast(img, 1.35)
+                img = TF.adjust_saturation(img, 0.70)
+            elif shift_mode == "Gaussian Blur":
+                img = TF.gaussian_blur(img, kernel_size=[3, 3], sigma=[1.0, 1.0])
+            elif shift_mode == "Low Contrast":
+                img = TF.adjust_contrast(img, 0.5)
+
+            x = self.preprocess(img).unsqueeze(0).to(self.device)
+
+            # 1. Source-only prediction
             with torch.inference_mode():
-                probabilities = self.model(x).softmax(1)[0].cpu().numpy()
-            top = int(np.argmax(probabilities))
+                logits_src = self.model(x)
+                prob_src = logits_src.softmax(1)[0].cpu().numpy()
+            top_src = int(np.argmax(prob_src))
+            conf_src = float(prob_src[top_src]) * 100
+
+            adapted_used = False
+            probabilities = prob_src
+            top = top_src
+
+            # 2. CAFA v3 Online Adaptation (if enabled and prototypes available)
+            if self.adapt_var.get() and self.prototypes is not None:
+                adapted_used = True
+                adapted_model = copy.deepcopy(self.model)
+                extractor = ResNetFeatureExtractor(adapted_model)
+                adapter = CAFASoftAdapter(
+                    extractor,
+                    self.prototypes,
+                    lr=1e-3,
+                    lambda_align=0.25,
+                    entropy_floor=0.1,
+                    max_entropy=0.75,
+                    alignment_loss_type="distribution",
+                )
+
+                # Test-Time Augmentation stream (multi-view batch)
+                views = torch.stack([
+                    x.squeeze(0),
+                    TF.hflip(x.squeeze(0)),
+                    TF.vflip(x.squeeze(0)),
+                    TF.rotate(x.squeeze(0), 90),
+                ])
+                report = adapter.adapt(views)
+
+                with torch.no_grad():
+                    logits_adapted = adapter.predict(x)
+                    probabilities = logits_adapted.softmax(1)[0].cpu().numpy()
+                top = int(np.argmax(probabilities))
+
+                agreed_cnt = report.get("selected", 0)
+                elapsed_ms = (time.perf_counter() - t0) * 1000
+                self.comp_var.set(
+                    f"Adaptation: Source-Only was [{self.labels[top_src]} ({conf_src:.1f}%)] "
+                    f"-> CAFA v3: [{self.labels[top]} ({float(probabilities[top])*100:.1f}%)]"
+                )
+                self.shift_stat_var.set(
+                    f"CAFA v3 Status: Updated={report.get('updated')} | Agreement Views={agreed_cnt}/4 | "
+                    f"Latency={elapsed_ms:.1f}ms"
+                )
+            else:
+                elapsed_ms = (time.perf_counter() - t0) * 1000
+                self.comp_var.set("Mode: Source-only (Adaptation Disabled)")
+                self.shift_stat_var.set(f"Latency: {elapsed_ms:.1f}ms")
+
             self.pred_var.set(f"Predicted: {self.labels[top]}")
             self.conf_var.set(f"Confidence: {float(probabilities[top]) * 100:.2f}%")
+
             if self.is_pathmnist and self.true_class is not None:
                 expected_index = self.true_class
                 self.result_var.set("CORRECT PREDICTION" if top == expected_index
                                     else "INCORRECT PREDICTION")
             else:
                 self.result_var.set("EXTERNAL IMAGE — NO VERIFIED GROUND TRUTH")
+
             for i, (bar, pct) in enumerate(self.bars):
                 value = float(probabilities[i]) * 100
                 bar["value"] = value
                 pct.configure(text=f"{value:.1f}%")
-            self.status_var.set(f"Completed | Unified ResNet18 | {self.device.type.upper()}")
+
+            mode_str = "CAFA v3 Adapted" if adapted_used else "Source-Only"
+            self.status_var.set(f"Completed | {mode_str} | ResNet18 | {self.device.type.upper()}")
         except Exception as exc:
             self.status_var.set("Inference failed")
             messagebox.showerror("AI Prediction Error", str(exc))

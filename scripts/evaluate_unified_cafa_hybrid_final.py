@@ -112,6 +112,8 @@ def eval_domain(name, dataset, base_model, prototypes, args, device):
         lambda_align=args.lambda_align,
         entropy_floor=args.entropy_floor,
         min_samples=2,
+        max_entropy=args.max_entropy,
+        alignment_loss_type=args.alignment_loss_type,
     )
     # Restore pretrained BN statistics after CAFAAdapter initialization.
     # CAFAAdapter normally disables these statistics.
@@ -169,6 +171,9 @@ def eval_domain(name, dataset, base_model, prototypes, args, device):
     initial_cafa_params = [
         param.detach().clone() for param in adapter.params
     ]
+    bn1_src = base_model.bn1.running_mean.detach().to(device)
+    bn1_var_src = base_model.bn1.running_var.detach().to(device)
+
     updates, agreements, skipped_singletons = 0, 0, 0
     for step, (x, y) in enumerate(loader, 1):
         # ResNet BN with 1x1 end features cannot train on singleton batches.
@@ -182,9 +187,24 @@ def eval_domain(name, dataset, base_model, prototypes, args, device):
             _, bn_logits = wrapped_bn(x)
             bn_pred = bn_logits.argmax(1).cpu().tolist()
             hybrid_pred = hybrid_only(x).argmax(1).cpu().tolist()
-        report = adapter.adapt(x)
-        with torch.no_grad():
-            cafa_pred = adapter.predict(x).argmax(1).cpu().tolist()
+
+        shift_triggered = True
+        if args.shift_threshold > 0.0:
+            with torch.no_grad():
+                conv1_out = source.conv1(x)
+                batch_mean = conv1_out.mean(dim=(0, 2, 3))
+                shift_dist = float(
+                    (torch.norm(batch_mean - bn1_src) / (torch.norm(bn1_var_src.sqrt()) + 1e-6)).item()
+                )
+            shift_triggered = shift_dist > args.shift_threshold
+
+        if shift_triggered:
+            report = adapter.adapt(x)
+            with torch.no_grad():
+                cafa_pred = adapter.predict(x).argmax(1).cpu().tolist()
+        else:
+            report = {"updated": False, "selected": 0}
+            cafa_pred = source_pred
         updates += bool(report.get("updated", False))
         agreements += int(report.get("selected", 0))
         for method, preds in (
@@ -309,9 +329,13 @@ def main():
     p.add_argument("--max-samples", type=int, default=256,
                    help="Per-domain subset; 0 means entire test set (slower)")
     p.add_argument("--condition", choices=("shifted", "clean"), default="shifted")
-    p.add_argument("--lr", type=float, default=1e-4)
-    p.add_argument("--lambda-align", type=float, default=0.05)
-    p.add_argument("--entropy-floor", type=float, default=0.2)
+    p.add_argument("--lr", type=float, default=1e-3)
+    p.add_argument("--lambda-align", type=float, default=0.25)
+    p.add_argument("--entropy-floor", type=float, default=0.1)
+    p.add_argument("--max-entropy", type=float, default=0.75)
+    p.add_argument("--alignment-loss-type", choices=("mse", "cosine", "distribution"), default="distribution")
+    p.add_argument("--shift-threshold", type=float, default=0.30,
+                   help="Conv1/BN1 shift gate threshold (0.0 disables gating).")
     p.add_argument("--alpha", type=float, default=None,
                    help="Target-statistics weight for Hybrid-BN. Default: per-domain "
                         "values chosen on validation (PathMNIST 0.75, Kather 0.25).")

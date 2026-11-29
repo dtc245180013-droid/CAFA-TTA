@@ -27,6 +27,8 @@ class CAFASoftAdapter(CAFAAdapter):
         lambda_align=0.05,
         entropy_floor=0.2,
         min_samples=2,
+        max_entropy=None,
+        alignment_loss_type="mse",
     ):
         super().__init__(
             model=model,
@@ -43,6 +45,8 @@ class CAFASoftAdapter(CAFAAdapter):
             )
 
         self.entropy_floor = entropy_floor
+        self.max_entropy = max_entropy
+        self.alignment_loss_type = alignment_loss_type
 
     def adapt(self, images):
         self.model.train()
@@ -78,11 +82,15 @@ class CAFASoftAdapter(CAFAAdapter):
                 agreement.sum().item()
             )
 
-            # All samples contribute to entropy.
+            # All samples contribute to entropy (or filtered if max_entropy is set).
             entropy_weights = (
                 self.entropy_floor
                 + (1.0 - self.entropy_floor) * scores
             )
+            if self.max_entropy is not None:
+                # Truncate high-entropy / noisy samples (EATA / SAR principle)
+                reliable_mask = (1.0 - scores) <= self.max_entropy
+                entropy_weights = entropy_weights * reliable_mask.float()
 
             # Only agreement samples contribute
             # to alignment, weighted by confidence.
@@ -114,9 +122,18 @@ class CAFASoftAdapter(CAFAAdapter):
                 classifier_labels
             ]
 
-            distances = (
-                target_features - selected_prototypes
-            ).pow(2).sum(dim=1)
+            if self.alignment_loss_type == "cosine":
+                cos_sim = (target_features * selected_prototypes).sum(dim=1)
+                distances = 1.0 - cos_sim
+            elif self.alignment_loss_type == "distribution":
+                proto_sim = target_features @ self.prototypes.T / 0.1
+                proto_prob = F.softmax(proto_sim, dim=1)
+                cls_log_prob = F.log_softmax(logits / 0.1, dim=1)
+                distances = F.kl_div(cls_log_prob, proto_prob, reduction="none").sum(dim=1)
+            else:
+                distances = (
+                    target_features - selected_prototypes
+                ).pow(2).sum(dim=1)
 
             loss_align = (
                 distances * alignment_weights
