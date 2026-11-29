@@ -56,3 +56,21 @@ Thumbs.db
 # Downloaded foundation-model weights (licensed separately, never committed)
 data/foundation/
 *.safetensors
+
+# LaTeX Reports and Overleaf archives
+report_latex/
+CAFA_TTA_Report_Overleaf.zip
+*.aux
+*.bbl
+*.bcf
+*.blg
+*.lof
+*.log
+*.lot
+*.out
+*.run.xml
+*.toc
+*.fls
+*.fdb_latexmk
+*.synctex.gz
+

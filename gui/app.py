@@ -357,9 +357,11 @@ class CAFAApp:
                     )
                     report = adapter.adapt(views)
 
+                    adapted_model.eval()
                     with torch.no_grad():
-                        logits_adapted = adapter.predict(x)
-                        probabilities = logits_adapted.softmax(1)[0].cpu().numpy()
+                        # Predict on 4-view batch to avoid BN batch-size=1 error; average softmax
+                        logits_adapted = adapter.predict(views)
+                        probabilities = logits_adapted.softmax(1).mean(0).cpu().numpy()
                     top = int(np.argmax(probabilities))
 
                     agreed_cnt = report.get("selected", 0)
