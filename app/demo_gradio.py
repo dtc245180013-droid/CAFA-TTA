@@ -348,11 +348,16 @@ def _results_tab(gr, results_dir: Path):
 
 
 def _example_images(data_root: Path | None) -> list[str]:
-    """First image of each Kather 2016 class folder, if the dataset is present."""
+    """First image of each Kather 2016 class folder, or bundled sample images."""
     folder = Path(data_root or "") / "kather2016"
-    if not folder.is_dir():
-        return []
-    return [str(next(d.glob("*.tif"))) for d in sorted(folder.iterdir()) if d.is_dir() and any(d.glob("*.tif"))]
+    if folder.is_dir():
+        tifs = [str(next(d.glob("*.tif"))) for d in sorted(folder.iterdir()) if d.is_dir() and any(d.glob("*.tif"))]
+        if tifs:
+            return tifs
+    samples_dir = ROOT / "data/sample_images"
+    if samples_dir.is_dir():
+        return [str(p) for p in sorted(samples_dir.glob("*.png"))[:6]]
+    return []
 
 
 def _analysis_tab(gr, backend: DemoBackend, modalities: list[str], data_root: Path | None):
