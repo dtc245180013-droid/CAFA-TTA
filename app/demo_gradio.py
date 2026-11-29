@@ -439,7 +439,7 @@ def main(argv=None) -> None:
     allowed = [str(args.data_root)] if args.data_root.is_dir() else []
     allowed.append(str(args.results_dir.parent / "showcase"))  # summary/example figures
     build_ui(DemoBackend(args.registry_root, args.experience_root), args.data_root, args.results_dir).launch(
-        server_name="127.0.0.1", server_port=args.port, allowed_paths=allowed)
+        server_name="127.0.0.1", server_port=args.port, allowed_paths=allowed, inbrowser=True)
 
 
 if __name__ == "__main__":
