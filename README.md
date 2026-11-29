@@ -35,6 +35,11 @@ The framework is evaluated on PathMNIST and an external six-category subset of S
 
 **Research status:** Experimental research prototype. The method has not been clinically validated or independently replicated.
 
+> **Upgrade & Reproducibility Audit (2026-11-29):**  
+> - Pre-upgrade baseline frozen at tag `v1.0-pre-upgrade`.  
+> - See [`REPRODUCIBILITY_AUDIT.md`](REPRODUCIBILITY_AUDIT.md) for environment/checkpoint verification.  
+> - See [`docs/UPGRADE_RESULTS.md`](docs/UPGRADE_RESULTS.md) for 3-seed ablation, calibration (ECE), and validation-calibrated 3-signal Risk Gate results (`python scripts/run_upgrade_benchmark.py`).
+
 ---
 
 ## Research Highlights

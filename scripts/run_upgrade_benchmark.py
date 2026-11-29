@@ -109,8 +109,13 @@ def apply_hybrid_bn(backbone: torch.nn.Module, base_model: torch.nn.Module, alph
             m.forward = MethodType(hybrid_bn_forward, m)
 
 
-def compute_batch_signals(base_model: torch.nn.Module, x: torch.Tensor) -> tuple[float, float]:
-    """Compute (shift_dist, mean_normalized_entropy) without any target labels."""
+def compute_batch_signals(
+    base_model: torch.nn.Module,
+    extractor: ResNetFeatureExtractor,
+    norm_prototypes: torch.Tensor,
+    x: torch.Tensor,
+) -> tuple[float, float, float]:
+    """Compute (shift_dist, mean_normalized_entropy, disagreement_rate) without target labels."""
     with torch.no_grad():
         conv1_out = base_model.conv1(x)
         batch_mean = conv1_out.mean(dim=(0, 2, 3))
@@ -118,37 +123,49 @@ def compute_batch_signals(base_model: torch.nn.Module, x: torch.Tensor) -> tuple
         bn1_std_src = base_model.bn1.running_var.detach().sqrt()
         dist = torch.norm(batch_mean - bn1_src) / (torch.norm(bn1_std_src) + 1e-6)
 
-        logits = base_model(x)
+        features, logits = extractor(x)
         probs = F.softmax(logits, dim=1)
         log_probs = F.log_softmax(logits, dim=1)
         ent = -(probs * log_probs).sum(dim=1) / np.log(logits.shape[1])
-        return float(dist.item()), float(ent.mean().item())
+
+        feats_norm = F.normalize(features.float(), p=2, dim=1)
+        proto_labels = (feats_norm @ norm_prototypes.T).argmax(dim=1)
+        cls_labels = logits.argmax(dim=1)
+        disagreement = (cls_labels != proto_labels).float().mean()
+
+        return float(dist.item()), float(ent.mean().item()), float(disagreement.item())
 
 
 def calibrate_risk_gate(
     base_model: torch.nn.Module,
+    prototypes: torch.Tensor,
     npz_path: Path,
     size: int,
     batch_size: int = 32,
     max_val_samples: int = 512,
     percentile: float = 95.0,
 ) -> dict:
-    """Calibrate shift & entropy thresholds strictly on clean PathMNIST validation split (zero test leakage)."""
+    """Calibrate shift, entropy & disagreement thresholds strictly on clean PathMNIST validation split."""
     val_ds = ShiftedPathMNIST(npz_path, split="val", size=size, condition="clean")
     rng = random.Random(42)
     indices = sorted(rng.sample(range(len(val_ds)), min(max_val_samples, len(val_ds))))
     loader = DataLoader(Subset(val_ds, indices), batch_size=batch_size, shuffle=False)
 
-    dists, ents = [], []
+    extractor = ResNetFeatureExtractor(base_model).eval()
+    norm_protos = F.normalize(prototypes.detach().float(), dim=1)
+
+    dists, ents, disagrs = [], [], []
     for x, _ in loader:
         if len(x) < 2:
             continue
-        d, e = compute_batch_signals(base_model, x)
+        d, e, dis = compute_batch_signals(base_model, extractor, norm_protos, x)
         dists.append(d)
         ents.append(e)
+        disagrs.append(dis)
 
     shift_threshold = float(np.percentile(dists, percentile))
     entropy_threshold = float(np.percentile(ents, percentile))
+    disagreement_threshold = float(np.percentile(disagrs, percentile))
     return {
         "val_samples": len(indices),
         "val_batches": len(dists),
@@ -159,6 +176,9 @@ def calibrate_risk_gate(
         "clean_val_entropy_mean": float(np.mean(ents)),
         "clean_val_entropy_std": float(np.std(ents)),
         "calibrated_entropy_threshold": entropy_threshold,
+        "clean_val_disagreement_mean": float(np.mean(disagrs)),
+        "clean_val_disagreement_std": float(np.std(disagrs)),
+        "calibrated_disagreement_threshold": disagreement_threshold,
     }
 
 
@@ -191,6 +211,7 @@ def evaluate_condition(
     seed: int,
     shift_threshold: float,
     entropy_threshold: float,
+    disagreement_threshold: float,
     max_samples: int = 1024,
     batch_size: int = 32,
 ) -> dict:
@@ -263,6 +284,9 @@ def evaluate_condition(
     gate_triggers = 0
     total_batches = 0
 
+    src_extractor = ResNetFeatureExtractor(src_model).eval()
+    norm_protos = F.normalize(prototypes.detach().float(), dim=1)
+
     for x, y in loader:
         if len(y) < 2:
             continue
@@ -317,10 +341,10 @@ def evaluate_condition(
             store[name]["preds"].extend(probs.argmax(1).tolist())
             store[name]["probs"].append(probs.numpy())
 
-        # CAFA v3 + Risk Gate (2-signal: feature shift OR predictive entropy spike)
+        # CAFA v3 + Risk Gate (3-signal: feature shift OR predictive entropy OR classifier-prototype disagreement)
         t0 = time.perf_counter()
-        shift_dist, mean_ent = compute_batch_signals(base_model, x)
-        if (shift_dist > shift_threshold) or (mean_ent > entropy_threshold):
+        shift_dist, mean_ent, dis_rate = compute_batch_signals(base_model, src_extractor, norm_protos, x)
+        if (shift_dist > shift_threshold) or (mean_ent > entropy_threshold) or (dis_rate > disagreement_threshold):
             gate_triggers += 1
             cafa_v3_rg.adapt(x)
             with torch.no_grad():
@@ -403,11 +427,13 @@ def main():
     npz_path = ROOT / "data/raw/medmnist/pathmnist.npz"
 
     print("Step 1: Calibrating Risk Gate on clean PathMNIST validation split...", flush=True)
-    calib = calibrate_risk_gate(base_model, npz_path, size=size, batch_size=args.batch_size)
+    calib = calibrate_risk_gate(base_model, prototypes, npz_path, size=size, batch_size=args.batch_size)
     shift_threshold = calib["calibrated_shift_threshold"]
     entropy_threshold = calib["calibrated_entropy_threshold"]
+    disagreement_threshold = calib["calibrated_disagreement_threshold"]
     print(
-        f"  Calibrated thresholds (95th pct clean val): shift={shift_threshold:.4f}, entropy={entropy_threshold:.4f}",
+        f"  Calibrated thresholds (95th pct clean val): shift={shift_threshold:.4f}, "
+        f"entropy={entropy_threshold:.4f}, disagreement={disagreement_threshold:.4f}",
         flush=True,
     )
 
@@ -424,6 +450,7 @@ def main():
                 seed=seed,
                 shift_threshold=shift_threshold,
                 entropy_threshold=entropy_threshold,
+                disagreement_threshold=disagreement_threshold,
                 max_samples=args.max_samples,
                 batch_size=args.batch_size,
             )
