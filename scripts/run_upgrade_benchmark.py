@@ -35,6 +35,8 @@ if str(ROOT) not in sys.path:
 from core.cafa_adapter import CAFAAdapter
 from core.cafa_agreement_adapter import CAFAAgreementAdapter
 from core.cafa_soft_adapter import CAFASoftAdapter
+from kernel.eata import EATAAdapter
+from kernel.sar import SARAdapter
 from kernel.tent import TentAdapter
 from models.feature_extractor import ResNetFeatureExtractor
 
@@ -59,18 +61,23 @@ class ShiftedPathMNIST(Dataset):
         img = self.resize(img)
         x = TF.to_tensor(img)
 
-        if self.condition == "color_shift_strong":
+        cond = self.condition
+        if cond == "continual_stream":
+            phases = ("clean", "color_shift_strong", "gaussian_noise", "clean", "gaussian_blur")
+            cond = phases[min((idx * 5) // len(self.images), 4)]
+
+        if cond == "color_shift_strong":
             x = (x * 0.65 + 0.18).clamp(0.0, 1.0).pow(1.15)
-        elif self.condition == "color_shift_light":
+        elif cond == "color_shift_light":
             x = (x * 0.85 + 0.07).clamp(0.0, 1.0).pow(1.05)
-        elif self.condition == "gaussian_noise":
+        elif cond == "gaussian_noise":
             g = torch.Generator().manual_seed(self.seed + idx)
             noise = torch.randn(x.shape, generator=g) * 0.10
             x = (x + noise).clamp(0.0, 1.0)
-        elif self.condition == "gaussian_blur":
+        elif cond == "gaussian_blur":
             x = TF.gaussian_blur(x, kernel_size=[3, 3], sigma=[1.0, 1.0])
-        elif self.condition != "clean":
-            raise ValueError(f"Unknown condition: {self.condition}")
+        elif cond != "clean":
+            raise ValueError(f"Unknown condition: {cond}")
 
         return x.mul(2.0).sub(1.0), int(self.labels[idx])
 
@@ -243,6 +250,14 @@ def evaluate_condition(
     tent = TentAdapter(tent_backbone, learning_rate=1e-4)
     apply_hybrid_bn(tent_backbone, base_model, alpha=0.75)
 
+    sar_backbone = copy.deepcopy(base_model)
+    sar = SARAdapter(StableBNFeatures(sar_backbone), lr=1e-4, entropy_margin=0.4, rho=0.05)
+    apply_hybrid_bn(sar_backbone, base_model, alpha=0.75)
+
+    eata_backbone = copy.deepcopy(base_model)
+    eata = EATAAdapter(StableBNFeatures(eata_backbone), lr=1e-4, entropy_margin=0.4, d_margin=0.05, fisher_alpha=1.0)
+    apply_hybrid_bn(eata_backbone, base_model, alpha=0.75)
+
     v1_backbone = copy.deepcopy(base_model)
     cafa_v1 = CAFAAdapter(StableBNFeatures(v1_backbone), prototypes, lr=1e-4, threshold=0.7, lambda_align=0.05)
     apply_hybrid_bn(v1_backbone, base_model, alpha=0.75)
@@ -274,12 +289,14 @@ def evaluate_condition(
         "bn_only",
         "hybrid_bn",
         "tent",
+        "sar",
+        "eata",
         "cafa_v1",
         "cafa_v2",
         "cafa_v3_default",
         "cafa_v3_risk_gate",
     ]
-    store = {m: {"preds": [], "probs": [], "time_ms": 0.0} for m in methods}
+    store = {m: {"preds": [], "probs": [], "batch_accs": [], "time_ms": 0.0} for m in methods}
     trues: list[int] = []
     gate_triggers = 0
     total_batches = 0
@@ -299,7 +316,9 @@ def evaluate_condition(
             logits = src_model(x)
             probs = F.softmax(logits, dim=1)
         store["source_only"]["time_ms"] += (time.perf_counter() - t0) * 1000
-        store["source_only"]["preds"].extend(probs.argmax(1).tolist())
+        b_preds = probs.argmax(1).tolist()
+        store["source_only"]["preds"].extend(b_preds)
+        store["source_only"]["batch_accs"].append(accuracy_score(y.tolist(), b_preds) * 100.0)
         store["source_only"]["probs"].append(probs.numpy())
 
         # BN-only
@@ -307,7 +326,9 @@ def evaluate_condition(
         with torch.inference_mode():
             probs = F.softmax(bn_only_backbone(x), dim=1)
         store["bn_only"]["time_ms"] += (time.perf_counter() - t0) * 1000
-        store["bn_only"]["preds"].extend(probs.argmax(1).tolist())
+        b_preds = probs.argmax(1).tolist()
+        store["bn_only"]["preds"].extend(b_preds)
+        store["bn_only"]["batch_accs"].append(accuracy_score(y.tolist(), b_preds) * 100.0)
         store["bn_only"]["probs"].append(probs.numpy())
 
         # Hybrid-BN
@@ -315,20 +336,16 @@ def evaluate_condition(
         with torch.inference_mode():
             probs = F.softmax(hbn_backbone(x), dim=1)
         store["hybrid_bn"]["time_ms"] += (time.perf_counter() - t0) * 1000
-        store["hybrid_bn"]["preds"].extend(probs.argmax(1).tolist())
+        b_preds = probs.argmax(1).tolist()
+        store["hybrid_bn"]["preds"].extend(b_preds)
+        store["hybrid_bn"]["batch_accs"].append(accuracy_score(y.tolist(), b_preds) * 100.0)
         store["hybrid_bn"]["probs"].append(probs.numpy())
 
-        # TENT
-        t0 = time.perf_counter()
-        tent.adapt(x)
-        with torch.no_grad():
-            probs = F.softmax(tent.predict(x), dim=1)
-        store["tent"]["time_ms"] += (time.perf_counter() - t0) * 1000
-        store["tent"]["preds"].extend(probs.argmax(1).tolist())
-        store["tent"]["probs"].append(probs.numpy())
-
-        # CAFA v1, v2, v3 default
+        # TENT, SAR, EATA, CAFA v1, v2, v3 default
         for name, adapter in (
+            ("tent", tent),
+            ("sar", sar),
+            ("eata", eata),
             ("cafa_v1", cafa_v1),
             ("cafa_v2", cafa_v2),
             ("cafa_v3_default", cafa_v3_def),
@@ -338,7 +355,9 @@ def evaluate_condition(
             with torch.no_grad():
                 probs = F.softmax(adapter.predict(x), dim=1)
             store[name]["time_ms"] += (time.perf_counter() - t0) * 1000
-            store[name]["preds"].extend(probs.argmax(1).tolist())
+            b_preds = probs.argmax(1).tolist()
+            store[name]["preds"].extend(b_preds)
+            store[name]["batch_accs"].append(accuracy_score(y.tolist(), b_preds) * 100.0)
             store[name]["probs"].append(probs.numpy())
 
         # CAFA v3 + Risk Gate (3-signal: feature shift OR predictive entropy OR classifier-prototype disagreement)
@@ -353,7 +372,9 @@ def evaluate_condition(
             with torch.inference_mode():
                 probs = F.softmax(src_model(x), dim=1)
         store["cafa_v3_risk_gate"]["time_ms"] += (time.perf_counter() - t0) * 1000
-        store["cafa_v3_risk_gate"]["preds"].extend(probs.argmax(1).tolist())
+        b_preds = probs.argmax(1).tolist()
+        store["cafa_v3_risk_gate"]["preds"].extend(b_preds)
+        store["cafa_v3_risk_gate"]["batch_accs"].append(accuracy_score(y.tolist(), b_preds) * 100.0)
         store["cafa_v3_risk_gate"]["probs"].append(probs.numpy())
 
     trues_np = np.array(trues)
@@ -377,6 +398,12 @@ def evaluate_condition(
         c_cnt = int(np.sum(m_ok & (~t_ok)))
         p_val = float(binomtest(c_cnt, b_cnt + c_cnt, 0.5).pvalue) if (b_cnt + c_cnt) > 0 else 1.0
 
+        src_b_accs = np.array(store["source_only"]["batch_accs"])
+        m_b_accs = np.array(store[m]["batch_accs"])
+        b_deltas = m_b_accs - src_b_accs
+        batch_neg_rate = float(np.mean(b_deltas < 0.0)) if len(b_deltas) > 0 else 0.0
+        worst_drop = float(np.min(b_deltas)) if len(b_deltas) > 0 else 0.0
+
         results[m] = {
             "accuracy": acc,
             "macro_f1": macro_f1,
@@ -386,6 +413,8 @@ def evaluate_condition(
             "latency_ms_per_batch": store[m]["time_ms"] / max(total_batches, 1),
             "delta_vs_source_pp": acc - float(accuracy_score(trues_np, src_preds_np) * 100.0),
             "delta_vs_tent_pp": acc - float(accuracy_score(trues_np, tent_preds_np) * 100.0),
+            "batch_neg_adapt_rate": batch_neg_rate,
+            "worst_batch_drop_pp": worst_drop,
             "mcnemar_b_tent_only": b_cnt,
             "mcnemar_c_method_only": c_cnt,
             "mcnemar_p_vs_tent": p_val,
@@ -397,6 +426,7 @@ def evaluate_condition(
         "n_samples": len(trues),
         "total_batches": total_batches,
         "gate_trigger_rate": gate_triggers / max(total_batches, 1),
+        "gate_rejection_rate": 1.0 - (gate_triggers / max(total_batches, 1)),
         "metrics": results,
     }
 
@@ -409,7 +439,14 @@ def main():
     p.add_argument(
         "--conditions",
         nargs="+",
-        default=["clean", "color_shift_light", "color_shift_strong", "gaussian_noise", "gaussian_blur"],
+        default=[
+            "clean",
+            "color_shift_light",
+            "color_shift_strong",
+            "gaussian_noise",
+            "gaussian_blur",
+            "continual_stream",
+        ],
     )
     p.add_argument("--output-dir", type=Path, default=ROOT / "experiments/upgrade_audit")
     args = p.parse_args()
@@ -493,6 +530,9 @@ def main():
             lats = [r["metrics"][m]["latency_ms_per_batch"] for r in cond_runs]
             d_src = [r["metrics"][m]["delta_vs_source_pp"] for r in cond_runs]
             d_tnt = [r["metrics"][m]["delta_vs_tent_pp"] for r in cond_runs]
+            b_neg = [r["metrics"][m]["batch_neg_adapt_rate"] for r in cond_runs]
+            w_drp = [r["metrics"][m]["worst_batch_drop_pp"] for r in cond_runs]
+            g_rej = [r["gate_rejection_rate"] for r in cond_runs]
             neg_adapt = sum(1 for d in d_src if d < 0.0)
             summary_rows.append({
                 "condition": cond,
@@ -505,6 +545,9 @@ def main():
                 "ece_mean": float(np.mean(eces)),
                 "delta_vs_source_pp": float(np.mean(d_src)),
                 "delta_vs_tent_pp": float(np.mean(d_tnt)),
+                "batch_neg_adapt_rate": float(np.mean(b_neg)),
+                "worst_batch_drop_pp": float(np.min(w_drp)),
+                "gate_rejection_rate": float(np.mean(g_rej)),
                 "neg_adapt_seeds": f"{neg_adapt}/{len(cond_runs)}",
                 "latency_ms": float(np.mean(lats)),
             })
