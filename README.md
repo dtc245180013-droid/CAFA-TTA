@@ -51,16 +51,16 @@ The framework is evaluated on PathMNIST and an external six-category subset of S
 | Final source model variants | 3 |
 | Adaptation seeds | 3 |
 | PathMNIST evaluation conditions | 13 |
-| Final prediction files | 453 |
-| Paired CAFA v3 vs TENT comparisons | 126 |
+| Final prediction files | 453 (423 PathMNIST + 30 STARC-9) |
+| Paired CAFA v3 vs TENT comparisons | 126 (117 PathMNIST + 9 STARC-9) |
 | Factorial ablation runs | 36 |
 | Computational benchmark runs | 36 |
 | Research figures | 22 |
 | Selected research CSV tables | 28 |
 
-All 453 original final prediction files passed local integrity and structural content verification.
+All 453 original final prediction files (423 PathMNIST and 30 STARC-9 external) passed local integrity and structural content verification.
 
-The paired comparisons reuse underlying evaluation samples and should not be interpreted as statistically independent experiments.
+The paired comparisons reuse underlying evaluation samples and should not be interpreted as statistically independent experiments. The 126 comparisons comprise 117 PathMNIST evaluations across 13 conditions and 9 external STARC-9 evaluations.
 
 ---
 
@@ -279,7 +279,7 @@ The source model and adaptation optimizer are reset between independent evaluati
 
 ### PathMNIST Final Evaluation
 
-The final PathMNIST analysis includes 117 unique paired TENT versus CAFA-TTA v3 comparisons across three source models, three seeds, and 13 evaluation conditions.
+The final PathMNIST analysis includes 117 unique paired TENT versus CAFA-TTA v3 comparisons across three source models, three seeds, and 13 evaluation conditions (which, together with the 9 STARC-9 external evaluations in Section 3.4, form the complete set of 126 paired comparisons across the project).
 
 | Metric | CAFA v3 vs TENT |
 |---|---:|
@@ -832,7 +832,7 @@ The project preserves the original research configuration and artifact integrity
 
 The original research package includes:
 
-- 453 prediction files.
+- 453 prediction files (423 PathMNIST files + 30 STARC-9 external files).
 - Four trained checkpoints.
 - Four source prototype files.
 - 22 distinct research figures.

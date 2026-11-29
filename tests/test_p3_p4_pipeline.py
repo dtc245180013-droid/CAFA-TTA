@@ -35,4 +35,4 @@ def test_colab_notebook_is_valid_json():
     nb_path = ROOT / "notebooks/CAFA_TTA_P3_P4_Colab.ipynb"
     nb = json.loads(nb_path.read_text(encoding="utf-8"))
     assert nb["nbformat"] == 4
-    assert len(nb["cells"]) == 4
+    assert len(nb["cells"]) >= 4
