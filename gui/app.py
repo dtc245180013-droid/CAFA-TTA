@@ -26,6 +26,8 @@ CHECKPOINT = ROOT / "checkpoints/cafa_unified_balanced_best.pt"
 PROTOTYPES = ROOT / "checkpoints/unified_17_prototypes_balanced.pt"
 METRICS = ROOT / "experiments/unified_balanced_paper_01/cafa_unified_balanced_best.metrics.json"
 OLD_RUN_ROOT = ROOT / "docker-project/docker_runs"
+HIGHRES_DIR = ROOT / "checkpoints/highres_multiseed"
+P3_P4_SUMMARY = ROOT / "experiments/p3_p4_highres/summary.csv"
 
 from models.feature_extractor import ResNetFeatureExtractor
 from core.cafa_soft_adapter import CAFASoftAdapter
@@ -65,6 +67,8 @@ class CAFAApp:
         self.adapt_var = tk.BooleanVar(value=True)
         self.risk_gate_var = tk.BooleanVar(value=True)
         self.tta_info_var = tk.StringVar(value="CAFA v3 + 3-Signal Risk Gate (Safe TTA)")
+        self.model_mode_var = tk.StringVar(value="Unified 17-Class (28×28)")
+        self.prob_label_var = tk.StringVar(value="17-CLASS PROBABILITIES")
         self.result_var = tk.StringVar(value="")
         self.prototypes = None
         self.build_ui()
@@ -85,7 +89,16 @@ class CAFAApp:
 
         controls = ttk.Frame(root)
         controls.pack(fill="x", pady=(0, 12))
-        ttk.Label(controls, text="Model: Unified ResNet18", font=("Segoe UI", 10, "bold")).pack(side="left", padx=(0, 12))
+        ttk.Label(controls, text="Model:", font=("Segoe UI", 10, "bold")).pack(side="left", padx=(0, 4))
+        self.model_combo = ttk.Combobox(
+            controls,
+            textvariable=self.model_mode_var,
+            values=["Unified 17-Class (28×28)", "High-Res NCT 9-Class (224×224, P3/P4)"],
+            state="readonly",
+            width=30,
+        )
+        self.model_combo.pack(side="left", padx=(0, 10))
+        self.model_combo.bind("<<ComboboxSelected>>", self.on_model_switch)
         ttk.Label(controls, text="PathMNIST index:").pack(side="left", padx=(0, 4))
         entry = ttk.Entry(controls, textvariable=self.index_var, width=7)
         entry.pack(side="left", padx=(0, 5))
@@ -140,7 +153,7 @@ class CAFAApp:
         ttk.Label(right, textvariable=self.result_var,
                   font=("Segoe UI", 11, "bold"), wraplength=520).pack(anchor="w", pady=(0, 8))
         ttk.Separator(right).pack(fill="x", pady=4)
-        ttk.Label(right, text="17-CLASS PROBABILITIES",
+        ttk.Label(right, textvariable=self.prob_label_var,
                   font=("Segoe UI", 10, "bold")).pack(anchor="w", pady=5)
         # Scrollable area: 17 probabilities cannot reliably fit in a fixed pane.
         canvas = tk.Canvas(right, borderwidth=0, highlightthickness=0)
@@ -235,37 +248,95 @@ class CAFAApp:
         except Exception as exc:
             messagebox.showerror("Image error", str(exc))
 
+    def on_model_switch(self, event=None):
+        self.model = None
+        self.prototypes = None
+        mode = self.model_mode_var.get()
+        if "High-Res" in mode:
+            ckpts = list(HIGHRES_DIR.glob("*.pt")) if HIGHRES_DIR.is_dir() else []
+            if not ckpts:
+                v2_pt = ROOT / "models_registry/histopathology/v2/model.pt"
+                if v2_pt.is_file():
+                    ckpts = [v2_pt]
+            if not ckpts:
+                messagebox.showinfo(
+                    "High-Res Checkpoint Chưa Có",
+                    "Mô hình High-Res 9 lớp (224×224) đang được huấn luyện trên Colab.\n\n"
+                    "Sau khi Colab chạy xong và bạn tải file zip về, hãy chạy file:\n"
+                    "UPDATE-DEMO-FROM-COLAB.bat\n"
+                    "để nạp tự động mô hình vào đây nhé!",
+                )
+                self.model_mode_var.set("Unified 17-Class (28×28)")
+                return
+        try:
+            self.load_model()
+            self.reset_prediction()
+            self.status_var.set(f"Đã nạp {self.model_mode_var.get()} | {self.device.type.upper()}")
+        except Exception as exc:
+            messagebox.showerror("Lỗi nạp mô hình", str(exc))
+
     def load_model(self):
         if self.model is not None:
             return
-        if not CHECKPOINT.is_file():
-            raise FileNotFoundError(f"Unified checkpoint missing:\n{CHECKPOINT}")
-        checkpoint = torch.load(CHECKPOINT, map_location="cpu", weights_only=True)
-        if checkpoint.get("architecture") != "resnet18":
-            raise ValueError("Checkpoint is not a supported ResNet18")
-        labels = checkpoint.get("labels")
-        if not isinstance(labels, list) or len(labels) != 17 or len(set(labels)) != 17:
-            raise ValueError("Expected exactly 17 distinct checkpoint labels")
-        size = int(checkpoint["input_size"])
-        norm = checkpoint["normalization"]
-        mean, std = norm["mean"], norm["std"]
-        if len(mean) != 3 or len(std) != 3 or min(std) <= 0:
-            raise ValueError("Unexpected checkpoint normalization")
-        # Match train_unified.py's build_model(): torchvision ResNet18 + 17-way fc.
-        model = models.resnet18(weights=None, num_classes=17)
-        model.load_state_dict(checkpoint["model_state_dict"], strict=True)
-        model.to(self.device).eval()
-        self.preprocess = transforms.Compose([
-            transforms.Resize((size, size)),
-            transforms.ToTensor(),
-            transforms.Normalize(mean, std),
-        ])
-        self.labels = labels
-        self.model = model
-        if PROTOTYPES.is_file():
-            proto_dict = torch.load(PROTOTYPES, map_location="cpu", weights_only=True)
-            self.prototypes = proto_dict["prototypes"].to(self.device)
-        self.create_probability_bars(self.labels)
+        mode = self.model_mode_var.get()
+        if "High-Res" in mode:
+            ckpts = list(HIGHRES_DIR.glob("*.pt")) if HIGHRES_DIR.is_dir() else []
+            if not ckpts:
+                v2_pt = ROOT / "models_registry/histopathology/v2/model.pt"
+                if v2_pt.is_file():
+                    ckpts = [v2_pt]
+            if not ckpts:
+                raise FileNotFoundError("Chưa tìm thấy checkpoint High-Res. Hãy tải từ Colab về!")
+            ckpt_path = sorted(ckpts)[0]
+            checkpoint = torch.load(ckpt_path, map_location="cpu", weights_only=False)
+            labels = list(checkpoint["labels"])
+            size = int(checkpoint.get("input_size", 224))
+            norm = checkpoint.get("normalization", {"mean": [0.485, 0.456, 0.406], "std": [0.229, 0.224, 0.225]})
+            mean, std = norm["mean"], norm["std"]
+
+            model = models.resnet18(weights=None, num_classes=len(labels))
+            model.load_state_dict(checkpoint["model_state_dict"], strict=True)
+            model.to(self.device).eval()
+
+            self.preprocess = transforms.Compose([
+                transforms.Resize((size, size)),
+                transforms.ToTensor(),
+                transforms.Normalize(mean, std),
+            ])
+            self.labels = labels
+            self.model = model
+            self.prototypes = checkpoint["prototypes"].to(self.device)
+            self.prob_label_var.set(f"{len(labels)}-CLASS PROBABILITIES (High-Res 224×224)")
+            self.create_probability_bars(self.labels)
+        else:
+            if not CHECKPOINT.is_file():
+                raise FileNotFoundError(f"Unified checkpoint missing:\n{CHECKPOINT}")
+            checkpoint = torch.load(CHECKPOINT, map_location="cpu", weights_only=True)
+            if checkpoint.get("architecture") != "resnet18":
+                raise ValueError("Checkpoint is not a supported ResNet18")
+            labels = checkpoint.get("labels")
+            if not isinstance(labels, list) or len(labels) != 17 or len(set(labels)) != 17:
+                raise ValueError("Expected exactly 17 distinct checkpoint labels")
+            size = int(checkpoint["input_size"])
+            norm = checkpoint["normalization"]
+            mean, std = norm["mean"], norm["std"]
+            if len(mean) != 3 or len(std) != 3 or min(std) <= 0:
+                raise ValueError("Unexpected checkpoint normalization")
+            model = models.resnet18(weights=None, num_classes=17)
+            model.load_state_dict(checkpoint["model_state_dict"], strict=True)
+            model.to(self.device).eval()
+            self.preprocess = transforms.Compose([
+                transforms.Resize((size, size)),
+                transforms.ToTensor(),
+                transforms.Normalize(mean, std),
+            ])
+            self.labels = labels
+            self.model = model
+            if PROTOTYPES.is_file():
+                proto_dict = torch.load(PROTOTYPES, map_location="cpu", weights_only=True)
+                self.prototypes = proto_dict["prototypes"].to(self.device)
+            self.prob_label_var.set("17-CLASS PROBABILITIES (28×28)")
+            self.create_probability_bars(self.labels)
         self.truth_var.set(self.truth_var.get())
 
     def predict(self):
@@ -419,6 +490,24 @@ class CAFAApp:
 
         def write(line=""):
             display.insert("end", str(line) + "\n")
+
+        if P3_P4_SUMMARY.is_file():
+            write("PRIORITY 3 & 4: HIGH-RES 224×224 MULTI-SEED (NCT-100K -> KATHER 2016)")
+            write("=" * 62)
+            try:
+                import csv
+                with open(P3_P4_SUMMARY, "r", encoding="utf-8") as f:
+                    for r in csv.DictReader(f):
+                        cond = r.get("condition", "")
+                        meth = r.get("method", "")
+                        h_acc = float(r.get("harmonised_acc_mean", 0.0))
+                        h_std = float(r.get("harmonised_acc_std", 0.0))
+                        ci95 = float(r.get("harmonised_ci95", 0.0))
+                        p_acc = float(r.get("patient_acc_mean", 0.0))
+                        write(f"[{cond:<7}] {meth:<18}: {h_acc:.2f}% ± {h_std:.2f}% (CI95: ±{ci95:.2f}%) | Patient: {p_acc:.2f}%")
+            except Exception as e:
+                write(f"Error reading P3/P4 summary: {e}")
+            write()
 
         write("UNIFIED RESNET18 — CLEAN TEST (17 labels)")
         write("=" * 62)
