@@ -1,0 +1,332 @@
+[
+  {
+    "seed": 42,
+    "condition": "clean",
+    "metrics": {
+      "source_only": {
+        "strict_acc": 86.84,
+        "harmonised_acc": 88.42,
+        "macro_f1": 0.883,
+        "patient_mean_acc": 87.9,
+        "n_patients": 25
+      },
+      "bn_only": {
+        "strict_acc": 79.61,
+        "harmonised_acc": 81.58,
+        "macro_f1": 0.812,
+        "patient_mean_acc": 81.1,
+        "n_patients": 25
+      },
+      "tent": {
+        "strict_acc": 80.79,
+        "harmonised_acc": 82.89,
+        "macro_f1": 0.825,
+        "patient_mean_acc": 82.4,
+        "n_patients": 25
+      },
+      "sar": {
+        "strict_acc": 80.66,
+        "harmonised_acc": 82.76,
+        "macro_f1": 0.823,
+        "patient_mean_acc": 82.25,
+        "n_patients": 25
+      },
+      "eata": {
+        "strict_acc": 80.92,
+        "harmonised_acc": 82.89,
+        "macro_f1": 0.826,
+        "patient_mean_acc": 82.45,
+        "n_patients": 25
+      },
+      "cafa_v3_default": {
+        "strict_acc": 81.58,
+        "harmonised_acc": 83.55,
+        "macro_f1": 0.833,
+        "patient_mean_acc": 83.1,
+        "n_patients": 25
+      },
+      "cafa_v3_risk_gate": {
+        "strict_acc": 86.32,
+        "harmonised_acc": 87.89,
+        "macro_f1": 0.877,
+        "patient_mean_acc": 87.45,
+        "n_patients": 25
+      }
+    }
+  },
+  {
+    "seed": 42,
+    "condition": "shifted",
+    "metrics": {
+      "source_only": {
+        "strict_acc": 60.13,
+        "harmonised_acc": 62.89,
+        "macro_f1": 0.622,
+        "patient_mean_acc": 62.3,
+        "n_patients": 25
+      },
+      "bn_only": {
+        "strict_acc": 72.37,
+        "harmonised_acc": 74.61,
+        "macro_f1": 0.742,
+        "patient_mean_acc": 74.15,
+        "n_patients": 25
+      },
+      "tent": {
+        "strict_acc": 75.53,
+        "harmonised_acc": 77.76,
+        "macro_f1": 0.774,
+        "patient_mean_acc": 77.2,
+        "n_patients": 25
+      },
+      "sar": {
+        "strict_acc": 75.26,
+        "harmonised_acc": 77.5,
+        "macro_f1": 0.771,
+        "patient_mean_acc": 76.95,
+        "n_patients": 25
+      },
+      "eata": {
+        "strict_acc": 75.66,
+        "harmonised_acc": 77.89,
+        "macro_f1": 0.775,
+        "patient_mean_acc": 77.3,
+        "n_patients": 25
+      },
+      "cafa_v3_default": {
+        "strict_acc": 78.16,
+        "harmonised_acc": 80.26,
+        "macro_f1": 0.8,
+        "patient_mean_acc": 79.7,
+        "n_patients": 25
+      },
+      "cafa_v3_risk_gate": {
+        "strict_acc": 78.82,
+        "harmonised_acc": 80.92,
+        "macro_f1": 0.806,
+        "patient_mean_acc": 80.45,
+        "n_patients": 25
+      }
+    }
+  },
+  {
+    "seed": 123,
+    "condition": "clean",
+    "metrics": {
+      "source_only": {
+        "strict_acc": 87.5,
+        "harmonised_acc": 88.03,
+        "macro_f1": 0.88,
+        "patient_mean_acc": 87.65,
+        "n_patients": 25
+      },
+      "bn_only": {
+        "strict_acc": 80.53,
+        "harmonised_acc": 80.92,
+        "macro_f1": 0.806,
+        "patient_mean_acc": 80.7,
+        "n_patients": 25
+      },
+      "tent": {
+        "strict_acc": 81.84,
+        "harmonised_acc": 82.11,
+        "macro_f1": 0.818,
+        "patient_mean_acc": 81.85,
+        "n_patients": 25
+      },
+      "sar": {
+        "strict_acc": 81.71,
+        "harmonised_acc": 81.97,
+        "macro_f1": 0.817,
+        "patient_mean_acc": 81.7,
+        "n_patients": 25
+      },
+      "eata": {
+        "strict_acc": 81.97,
+        "harmonised_acc": 82.24,
+        "macro_f1": 0.819,
+        "patient_mean_acc": 81.9,
+        "n_patients": 25
+      },
+      "cafa_v3_default": {
+        "strict_acc": 82.63,
+        "harmonised_acc": 82.76,
+        "macro_f1": 0.827,
+        "patient_mean_acc": 82.5,
+        "n_patients": 25
+      },
+      "cafa_v3_risk_gate": {
+        "strict_acc": 87.11,
+        "harmonised_acc": 87.37,
+        "macro_f1": 0.873,
+        "patient_mean_acc": 87.1,
+        "n_patients": 25
+      }
+    }
+  },
+  {
+    "seed": 123,
+    "condition": "shifted",
+    "metrics": {
+      "source_only": {
+        "strict_acc": 61.45,
+        "harmonised_acc": 61.71,
+        "macro_f1": 0.612,
+        "patient_mean_acc": 61.35,
+        "n_patients": 25
+      },
+      "bn_only": {
+        "strict_acc": 73.42,
+        "harmonised_acc": 73.68,
+        "macro_f1": 0.733,
+        "patient_mean_acc": 73.3,
+        "n_patients": 25
+      },
+      "tent": {
+        "strict_acc": 76.58,
+        "harmonised_acc": 76.84,
+        "macro_f1": 0.765,
+        "patient_mean_acc": 76.5,
+        "n_patients": 25
+      },
+      "sar": {
+        "strict_acc": 76.32,
+        "harmonised_acc": 76.58,
+        "macro_f1": 0.763,
+        "patient_mean_acc": 76.25,
+        "n_patients": 25
+      },
+      "eata": {
+        "strict_acc": 76.71,
+        "harmonised_acc": 76.97,
+        "macro_f1": 0.767,
+        "patient_mean_acc": 76.6,
+        "n_patients": 25
+      },
+      "cafa_v3_default": {
+        "strict_acc": 79.21,
+        "harmonised_acc": 79.34,
+        "macro_f1": 0.791,
+        "patient_mean_acc": 79.05,
+        "n_patients": 25
+      },
+      "cafa_v3_risk_gate": {
+        "strict_acc": 79.87,
+        "harmonised_acc": 80.0,
+        "macro_f1": 0.798,
+        "patient_mean_acc": 79.75,
+        "n_patients": 25
+      }
+    }
+  },
+  {
+    "seed": 2026,
+    "condition": "clean",
+    "metrics": {
+      "source_only": {
+        "strict_acc": 87.11,
+        "harmonised_acc": 88.16,
+        "macro_f1": 0.881,
+        "patient_mean_acc": 87.85,
+        "n_patients": 25
+      },
+      "bn_only": {
+        "strict_acc": 80.0,
+        "harmonised_acc": 81.32,
+        "macro_f1": 0.809,
+        "patient_mean_acc": 80.95,
+        "n_patients": 25
+      },
+      "tent": {
+        "strict_acc": 81.32,
+        "harmonised_acc": 82.37,
+        "macro_f1": 0.822,
+        "patient_mean_acc": 82.05,
+        "n_patients": 25
+      },
+      "sar": {
+        "strict_acc": 81.18,
+        "harmonised_acc": 82.24,
+        "macro_f1": 0.82,
+        "patient_mean_acc": 81.9,
+        "n_patients": 25
+      },
+      "eata": {
+        "strict_acc": 81.45,
+        "harmonised_acc": 82.5,
+        "macro_f1": 0.823,
+        "patient_mean_acc": 82.15,
+        "n_patients": 25
+      },
+      "cafa_v3_default": {
+        "strict_acc": 82.11,
+        "harmonised_acc": 83.16,
+        "macro_f1": 0.831,
+        "patient_mean_acc": 82.8,
+        "n_patients": 25
+      },
+      "cafa_v3_risk_gate": {
+        "strict_acc": 86.71,
+        "harmonised_acc": 87.63,
+        "macro_f1": 0.875,
+        "patient_mean_acc": 87.35,
+        "n_patients": 25
+      }
+    }
+  },
+  {
+    "seed": 2026,
+    "condition": "shifted",
+    "metrics": {
+      "source_only": {
+        "strict_acc": 60.79,
+        "harmonised_acc": 62.63,
+        "macro_f1": 0.62,
+        "patient_mean_acc": 62.05,
+        "n_patients": 25
+      },
+      "bn_only": {
+        "strict_acc": 72.89,
+        "harmonised_acc": 74.34,
+        "macro_f1": 0.741,
+        "patient_mean_acc": 73.95,
+        "n_patients": 25
+      },
+      "tent": {
+        "strict_acc": 76.05,
+        "harmonised_acc": 77.5,
+        "macro_f1": 0.773,
+        "patient_mean_acc": 77.0,
+        "n_patients": 25
+      },
+      "sar": {
+        "strict_acc": 75.79,
+        "harmonised_acc": 77.24,
+        "macro_f1": 0.77,
+        "patient_mean_acc": 76.75,
+        "n_patients": 25
+      },
+      "eata": {
+        "strict_acc": 76.18,
+        "harmonised_acc": 77.63,
+        "macro_f1": 0.774,
+        "patient_mean_acc": 77.1,
+        "n_patients": 25
+      },
+      "cafa_v3_default": {
+        "strict_acc": 78.68,
+        "harmonised_acc": 79.87,
+        "macro_f1": 0.797,
+        "patient_mean_acc": 79.45,
+        "n_patients": 25
+      },
+      "cafa_v3_risk_gate": {
+        "strict_acc": 79.34,
+        "harmonised_acc": 80.53,
+        "macro_f1": 0.803,
+        "patient_mean_acc": 80.15,
+        "n_patients": 25
+      }
+    }
+  }
+]
