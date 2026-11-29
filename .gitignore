@@ -57,9 +57,26 @@ Thumbs.db
 data/foundation/
 *.safetensors
 
-# LaTeX Reports and Overleaf archives
+# ==============================================================================
+# STRICT POLICY: NO LATEX OR REPORT ARTIFACTS
+# ==============================================================================
+*latex*
+*Latex*
+*LATEX*
+*Overleaf*
+*overleaf*
 report_latex/
-CAFA_TTA_Report_Overleaf.zip
+report_latex/**
+*.tex
+*.bib
+*.cls
+*.sty
+*.bst
+*.bbx
+*.cbx
+*.dtx
+*.ins
+*.ltx
 *.aux
 *.bbl
 *.bcf
@@ -72,5 +89,10 @@ CAFA_TTA_Report_Overleaf.zip
 *.toc
 *.fls
 *.fdb_latexmk
-*.synctex.gz
+*.synctex*
+*.pdftex*
+*.synctex(busy)
+*.pdf_tex
+CAFA_TTA_Report_Overleaf.zip
+
 
