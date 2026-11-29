@@ -139,13 +139,22 @@ def calibrate_gate_on_source_val(
     size: int,
     device: torch.device,
     batch_size: int = 32,
+    seed: int = 42,
 ) -> tuple[float, float, float]:
     val_tfm = transforms.Compose([
         transforms.Resize((size, size)),
         transforms.ToTensor(),
         transforms.Normalize([0.485, 0.456, 0.406], [0.229, 0.224, 0.225]),
     ])
-    val_ds = ImageFolder(val_dir, transform=val_tfm)
+    v_path = Path(val_dir)
+    if v_path.is_dir() and any(d.is_dir() for d in v_path.iterdir()):
+        val_ds = ImageFolder(v_path, transform=val_tfm)
+    else:
+        # NCT dataset uses flat class folders: load_image_datasets handles deterministic 80/20 split
+        from core.training_utils import load_image_datasets
+        source_root = v_path.parent if v_path.name == "val" else v_path
+        _, val_ds, _ = load_image_datasets(source_root, val_tfm, val_tfm, seed=seed)
+
     rng = random.Random(42)
     indices = sorted(rng.sample(range(len(val_ds)), min(512, len(val_ds))))
     subset = torch.utils.data.Subset(val_ds, indices)
@@ -187,7 +196,7 @@ def evaluate_checkpoint(
 
     base_model = build_model_from_checkpoint(ckpt).to(device).eval()
     tau_shift, tau_ent, tau_dis = calibrate_gate_on_source_val(
-        base_model, prototypes, source_val_dir, size=size, device=device, batch_size=batch_size
+        base_model, prototypes, source_val_dir, size=size, device=device, batch_size=batch_size, seed=seed
     )
 
     ext_ds = HighResExternalDataset(external_dir, labels, size=size, condition=condition)
@@ -308,7 +317,9 @@ def main():
     all_runs = []
     for seed in args.seeds:
         ckpt_path = ckpt_dir / f"nct_resnet18_s{seed}.pt"
-        if not args.skip_train or not ckpt_path.is_file():
+        if ckpt_path.is_file():
+            print(f"[RESUME] Checkpoint {ckpt_path.name} already exists; reusing without retraining.", flush=True)
+        elif not args.skip_train:
             subprocess.run(
                 [
                     sys.executable,
@@ -333,7 +344,7 @@ def main():
 
         for cond in ("clean", "shifted"):
             metrics = evaluate_checkpoint(
-                ckpt_path, nct_dir / "val", kather_dir, condition=cond, seed=seed, device=device, batch_size=args.batch_size
+                ckpt_path, nct_dir, kather_dir, condition=cond, seed=seed, device=device, batch_size=args.batch_size
             )
             all_runs.append({"seed": seed, "condition": cond, "metrics": metrics})
             print(
