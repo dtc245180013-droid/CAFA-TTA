@@ -147,12 +147,14 @@ def calibrate_gate_on_source_val(
         transforms.Normalize([0.485, 0.456, 0.406], [0.229, 0.224, 0.225]),
     ])
     v_path = Path(val_dir)
-    if v_path.is_dir() and any(d.is_dir() for d in v_path.iterdir()):
-        val_ds = ImageFolder(v_path, transform=val_tfm)
+    if (v_path / "val").is_dir():
+        val_ds = ImageFolder(str(v_path / "val"), transform=val_tfm)
+    elif v_path.name == "val" and v_path.is_dir():
+        val_ds = ImageFolder(str(v_path), transform=val_tfm)
     else:
         # NCT dataset uses flat class folders: load_image_datasets handles deterministic 80/20 split
         from core.training_utils import load_image_datasets
-        source_root = v_path.parent if v_path.name == "val" else v_path
+        source_root = v_path.parent if v_path.name == "val" and not v_path.exists() else v_path
         _, val_ds, _ = load_image_datasets(source_root, val_tfm, val_tfm, seed=seed)
 
     rng = random.Random(42)
