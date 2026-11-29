@@ -63,7 +63,8 @@ class CAFAApp:
         self.shift_stat_var = tk.StringVar(value="")
         self.shift_var = tk.StringVar(value="None")
         self.adapt_var = tk.BooleanVar(value=True)
-        self.tta_info_var = tk.StringVar(value="CAFA v3: Agreement-Gated Prototype Alignment")
+        self.risk_gate_var = tk.BooleanVar(value=True)
+        self.tta_info_var = tk.StringVar(value="CAFA v3 + 3-Signal Risk Gate (Safe TTA)")
         self.result_var = tk.StringVar(value="")
         self.prototypes = None
         self.build_ui()
@@ -118,6 +119,8 @@ class CAFAApp:
         tta_frame.pack(fill="x", pady=(2, 8))
         ttk.Checkbutton(tta_frame, text="Enable CAFA v3 Online Adaptation",
                         variable=self.adapt_var).pack(anchor="w")
+        ttk.Checkbutton(tta_frame, text="Enable 3-Signal Risk Gate (Safe Mode)",
+                        variable=self.risk_gate_var).pack(anchor="w")
         ttk.Label(tta_frame, textvariable=self.tta_info_var, font=("Segoe UI", 8),
                   wraplength=250, foreground="#2a6496").pack(anchor="w", pady=(2, 0))
 
@@ -301,45 +304,78 @@ class CAFAApp:
             probabilities = prob_src
             top = top_src
 
-            # 2. CAFA v3 Online Adaptation (if enabled and prototypes available)
+            # 2. CAFA v3 Online Adaptation + 3-Signal Risk Gate (if enabled)
             if self.adapt_var.get() and self.prototypes is not None:
-                adapted_used = True
-                adapted_model = copy.deepcopy(self.model)
-                extractor = ResNetFeatureExtractor(adapted_model)
-                adapter = CAFASoftAdapter(
-                    extractor,
-                    self.prototypes,
-                    lr=1e-3,
-                    lambda_align=0.25,
-                    entropy_floor=0.1,
-                    max_entropy=0.75,
-                    alignment_loss_type="distribution",
-                )
-
-                # Test-Time Augmentation stream (multi-view batch)
                 views = torch.stack([
                     x.squeeze(0),
                     TF.hflip(x.squeeze(0)),
                     TF.vflip(x.squeeze(0)),
                     TF.rotate(x.squeeze(0), 90),
                 ])
-                report = adapter.adapt(views)
 
-                with torch.no_grad():
-                    logits_adapted = adapter.predict(x)
-                    probabilities = logits_adapted.softmax(1)[0].cpu().numpy()
-                top = int(np.argmax(probabilities))
+                # Compute 3-signal Risk Gate on multi-view batch (no target labels)
+                gate_triggered = True
+                gate_reason = "Unconditional"
+                if self.risk_gate_var.get():
+                    with torch.no_grad():
+                        conv1_out = self.model.conv1(views)
+                        b_mean = conv1_out.mean(dim=(0, 2, 3))
+                        bn1_src = self.model.bn1.running_mean.detach()
+                        bn1_std = self.model.bn1.running_var.detach().sqrt()
+                        shift_dist = float((torch.norm(b_mean - bn1_src) / (torch.norm(bn1_std) + 1e-6)).item())
 
-                agreed_cnt = report.get("selected", 0)
-                elapsed_ms = (time.perf_counter() - t0) * 1000
-                self.comp_var.set(
-                    f"Adaptation: Source-Only was [{self.labels[top_src]} ({conf_src:.1f}%)] "
-                    f"-> CAFA v3: [{self.labels[top]} ({float(probabilities[top])*100:.1f}%)]"
-                )
-                self.shift_stat_var.set(
-                    f"CAFA v3 Status: Updated={report.get('updated')} | Agreement Views={agreed_cnt}/4 | "
-                    f"Latency={elapsed_ms:.1f}ms"
-                )
+                        src_ext = ResNetFeatureExtractor(self.model).eval()
+                        feats, v_logits = src_ext(views)
+                        v_probs = torch.softmax(v_logits, dim=1)
+                        v_ent = float((-(v_probs * torch.log_softmax(v_logits, dim=1)).sum(dim=1) / np.log(v_logits.shape[1])).mean().item())
+                        feats_norm = torch.nn.functional.normalize(feats.float(), p=2, dim=1)
+                        protos_norm = torch.nn.functional.normalize(self.prototypes.detach().float(), dim=1)
+                        dis_rate = float((v_logits.argmax(dim=1) != (feats_norm @ protos_norm.T).argmax(dim=1)).float().mean().item())
+
+                    reasons = []
+                    if shift_dist > 0.2830:
+                        reasons.append(f"shift={shift_dist:.2f}")
+                    if v_ent > 0.1262:
+                        reasons.append(f"ent={v_ent:.2f}")
+                    if dis_rate > 0.1328:
+                        reasons.append(f"disagree={dis_rate:.2f}")
+                    gate_triggered = len(reasons) > 0
+                    gate_reason = ", ".join(reasons) if reasons else f"SAFE (s={shift_dist:.2f}, e={v_ent:.2f}, d={dis_rate:.2f})"
+
+                if gate_triggered:
+                    adapted_used = True
+                    adapted_model = copy.deepcopy(self.model)
+                    extractor = ResNetFeatureExtractor(adapted_model)
+                    adapter = CAFASoftAdapter(
+                        extractor,
+                        self.prototypes,
+                        lr=1e-3,
+                        lambda_align=0.25,
+                        entropy_floor=0.1,
+                        max_entropy=0.75,
+                        alignment_loss_type="distribution",
+                    )
+                    report = adapter.adapt(views)
+
+                    with torch.no_grad():
+                        logits_adapted = adapter.predict(x)
+                        probabilities = logits_adapted.softmax(1)[0].cpu().numpy()
+                    top = int(np.argmax(probabilities))
+
+                    agreed_cnt = report.get("selected", 0)
+                    elapsed_ms = (time.perf_counter() - t0) * 1000
+                    self.comp_var.set(
+                        f"Risk Gate TRIGGERED ({gate_reason}): Source [{self.labels[top_src]} ({conf_src:.1f}%)] "
+                        f"-> CAFA v3 [{self.labels[top]} ({float(probabilities[top])*100:.1f}%)]"
+                    )
+                    self.shift_stat_var.set(
+                        f"CAFA v3 Status: Updated={report.get('updated')} | Agreement Views={agreed_cnt}/4 | "
+                        f"Latency={elapsed_ms:.1f}ms"
+                    )
+                else:
+                    elapsed_ms = (time.perf_counter() - t0) * 1000
+                    self.comp_var.set(f"Risk Gate BYPASSED ({gate_reason}) -> Preserved Source-Only")
+                    self.shift_stat_var.set(f"Safe Mode: No adaptation applied | Latency={elapsed_ms:.1f}ms")
             else:
                 elapsed_ms = (time.perf_counter() - t0) * 1000
                 self.comp_var.set("Mode: Source-only (Adaptation Disabled)")
